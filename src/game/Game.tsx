@@ -3,11 +3,13 @@ import { Canvas, useThree } from '@react-three/fiber'
 import { ACCENT, SECTIONS, site } from '../content'
 import { loading } from '../loading'
 import { switchMode } from '../mode'
+import { Effects } from './Effects'
 import { FloatingProps } from './FloatingProps'
 import { BASE_FOV, EYE_HEIGHT, SPAWN } from './layout'
 import { preloadModels } from './models'
 import { Objects } from './Objects'
 import { Player } from './Player'
+import { usePost } from './post'
 import { Room, Sky } from './Room'
 import { game, resetGame } from './state'
 
@@ -22,10 +24,15 @@ function SceneReady() {
   const gl = useThree((s) => s.gl)
   const scene = useThree((s) => s.scene)
   const camera = useThree((s) => s.camera)
+  const post = usePost()
   useEffect(() => {
     let live = true
     let frame = 0
-    gl.compileAsync(scene, camera)
+    // A shader is built for where it draws, and the scene draws into the effects' picture.
+    gl.setRenderTarget(post.target)
+    const compiled = gl.compileAsync(scene, camera)
+    gl.setRenderTarget(null)
+    compiled
       .catch(() => {})
       .then(() => {
         frame = requestAnimationFrame(() => {
@@ -36,7 +43,7 @@ function SceneReady() {
       live = false
       cancelAnimationFrame(frame)
     }
-  }, [gl, scene, camera])
+  }, [gl, scene, camera, post])
   return null
 }
 
@@ -88,19 +95,23 @@ export default function Game() {
         // Nothing moves behind a page, so stop drawing until the visitor comes back.
         frameloop={phase === 'page' ? 'never' : 'always'}
         dpr={[1, 2]}
+        // The scene is antialiased in the effects' own picture (post.ts), so the canvas need not be.
+        gl={{ antialias: false }}
         shadows
         camera={{ fov: BASE_FOV, near: 0.05, far: 1500, position: [SPAWN.x, EYE_HEIGHT, SPAWN.z] }}
       >
         <color attach="background" args={['#020308']} />
-        <Suspense fallback={null}>
-          <Sky />
-          <Room>
-            <Objects />
-            <FloatingProps />
-          </Room>
-          <SceneReady />
-        </Suspense>
-        <Player />
+        <Effects>
+          <Suspense fallback={null}>
+            <Sky />
+            <Room>
+              <Objects />
+              <FloatingProps />
+            </Room>
+            <SceneReady />
+          </Suspense>
+          <Player />
+        </Effects>
       </Canvas>
       <Hud />
     </div>

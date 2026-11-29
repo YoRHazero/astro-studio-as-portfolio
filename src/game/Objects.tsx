@@ -16,6 +16,7 @@ import { drawLock } from '../lockscreen'
 import { modeStore } from '../mode'
 import { part, useCabin } from './cabin'
 import { FRAME, type MainId } from './layout'
+import { displayReferred } from './post'
 import { game } from './state'
 
 // The parts of the cabin model that code brings to life: the four flat surfaces that show
@@ -53,13 +54,16 @@ function useTexture<T extends Texture>(make: () => T, deps: unknown[] = []) {
   return texture
 }
 
-/** Shows a texture on one of the model's `surface_*` quads, unlit, in place of its stand-in material. */
+/**
+ * Shows a texture on one of the model's `surface_*` quads, unlit, in place of its stand-in material.
+ * Its colours go to the screen untouched, so the photo and the lock screen match the pages they open.
+ */
 function useSurface(name: string, texture: Texture) {
   const cabin = useCabin()
   useLayoutEffect(() => {
     const mesh = part<Mesh>(cabin, name)
     const exported = mesh.material
-    const material = new MeshBasicMaterial({ map: texture, toneMapped: false })
+    const material = displayReferred(new MeshBasicMaterial({ map: texture }))
     mesh.material = material
     return () => {
       mesh.material = exported

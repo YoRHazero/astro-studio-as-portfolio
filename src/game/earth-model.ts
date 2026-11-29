@@ -71,6 +71,8 @@ export function createEarthInstance(source: Object3D) {
     } else {
       const material = (object.material as MeshStandardMaterial).clone()
       if (material.map) material.map.anisotropy = 8
+      // The cabin's reflections (Room.tsx) are of the inside of the cabin. The planet is not in there.
+      material.envMapIntensity = 0
       if (object.name === 'earth_clouds') {
         material.depthWrite = false
         object.renderOrder = 1

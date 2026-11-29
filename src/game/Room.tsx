@@ -1,24 +1,32 @@
-import { useMemo, useRef, type ReactNode } from 'react'
-import { useFrame, useLoader } from '@react-three/fiber'
+import { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useFrame, useLoader, useThree } from '@react-three/fiber'
 import {
   AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
+  CubeCamera,
+  HalfFloatType,
+  PMREMGenerator,
+  ShaderMaterial,
+  Vector3,
+  WebGLCubeRenderTarget,
   type DirectionalLight,
   type HemisphereLight,
   type Mesh,
   type PointLight,
+  type Texture,
 } from 'three'
 import { publications } from '../content'
 import { modeStore } from '../mode'
 import { CabinContext } from './cabin'
 import { Earth } from './Earth'
-import { HULL, TELESCOPE, TERMINAL } from './layout'
+import { HULL, TELESCOPE, TERMINAL, WINDOW } from './layout'
 import { CABIN_MODEL_URL, ModelLoader } from './models'
 
 // The module itself is the Blender model in public/models/cabin.glb.
-// This file adds what the model leaves to code: the sky outside the window and the lighting.
+// This file adds what the model leaves to code: the sky outside the window, the lighting,
+// what the metal reflects, and the glass in the window.
 
 const { apothem, centerY, halfLength } = HULL
 
@@ -119,9 +127,10 @@ function Lights() {
   const sun = useRef<DirectionalLight>(null)
   const strips = useRef<(PointLight | null)[]>([])
   const level = useRef(1)
-  useFrame((_, dt) => {
+  useFrame(({ scene }, dt) => {
     const wanted = modeStore.get().fading ? 0 : 1
     level.current += (wanted - level.current) * (1 - Math.exp(-dt * 8))
+    scene.environmentIntensity = REFLECTIONS * level.current
     if (ambient.current) ambient.current.intensity = 0.3 * level.current
     if (sun.current) sun.current.intensity = 4.2 * level.current
     strips.current.forEach((light) => light && (light.intensity = 3.2 * level.current))
@@ -166,6 +175,108 @@ function Lights() {
   )
 }
 
+/** How strongly surfaces pick up the room around them. */
+const REFLECTIONS = 1
+/** Where the picture of the cabin is taken from, and the box of walls it is a picture of. */
+const PROBE = new Vector3(0, centerY, 0.6)
+const WALLS = { min: new Vector3(-apothem, 0, -halfLength), max: new Vector3(apothem, centerY + apothem, halfLength) }
+
+/**
+ * The pane in the big window. Glass adds no colour of its own: it only mirrors the cabin faintly,
+ * more so at a glancing angle, so the lamps hang ghostly over the stars. A flat mirror shows the room
+ * from behind the glass, not from the probe, so each ray is followed to the wall it would hit and the
+ * picture is looked up there.
+ */
+function glassMaterial(cabin: Texture) {
+  return new ShaderMaterial({
+    name: 'window_glass',
+    uniforms: {
+      cabin: { value: cabin },
+      probe: { value: PROBE },
+      wallsMin: { value: WALLS.min },
+      wallsMax: { value: WALLS.max },
+    },
+    vertexShader: `
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPosition;
+      void main() {
+        vec4 world = modelMatrix * vec4(position, 1.0);
+        vWorldPosition = world.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * world;
+      }
+    `,
+    fragmentShader: `
+      uniform samplerCube cabin;
+      uniform vec3 probe;
+      uniform vec3 wallsMin;
+      uniform vec3 wallsMax;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPosition;
+      void main() {
+        vec3 n = normalize(vWorldNormal);
+        vec3 gaze = normalize(vWorldPosition - cameraPosition);
+        vec3 ray = reflect(gaze, n);
+        ray += step(abs(ray), vec3(1e-5)) * 1e-5;
+        vec3 reach = (mix(wallsMin, wallsMax, step(0.0, ray)) - vWorldPosition) / ray;
+        vec3 wall = vWorldPosition + ray * min(reach.x, min(reach.y, reach.z));
+        // Two faces of a thick pane: about twice the 4% a single air-glass surface sends back.
+        float mirror = 0.08 + 0.92 * pow(1.0 - clamp(dot(-gaze, n), 0.0, 1.0), 5.0);
+        // Alpha 0, added: the stars behind keep whatever alpha they had.
+        gl_FragColor = vec4(textureCube(cabin, wall - probe).rgb * mirror, 0.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+    transparent: true,
+    blending: AdditiveBlending,
+    premultipliedAlpha: true,
+    depthWrite: false,
+  })
+}
+
+/**
+ * What shiny things reflect: a picture of the cabin in every direction, taken once from the middle
+ * of the room. Metal gets it blurred for each roughness; without it metal has nothing to mirror and
+ * goes black. The window glass gets it sharp. It must come after everything it should show, and
+ * before the shaders are compiled.
+ */
+function Reflections() {
+  const getState = useThree((s) => s.get)
+  const pane = useRef<Mesh>(null)
+  const cube = useMemo(() => new WebGLCubeRenderTarget(512, { type: HalfFloatType }), [])
+  const glass = useMemo(() => glassMaterial(cube.texture), [cube])
+  useEffect(
+    () => () => {
+      cube.dispose()
+      glass.dispose()
+    },
+    [cube, glass],
+  )
+  useEffect(() => {
+    const { gl, scene } = getState()
+    const probe = new CubeCamera(0.05, 1500, cube)
+    probe.position.copy(PROBE)
+    // The glass cannot be in its own picture: it would be reading the picture while it is drawn.
+    if (pane.current) pane.current.visible = false
+    probe.update(gl, scene)
+    if (pane.current) pane.current.visible = true
+    const blur = new PMREMGenerator(gl)
+    const blurred = blur.fromCubemap(cube.texture)
+    blur.dispose()
+    scene.environment = blurred.texture
+    return () => {
+      scene.environment = null
+      blurred.dispose()
+    }
+  }, [getState, cube])
+  return (
+    <mesh ref={pane} position={[0, WINDOW.centerY, -halfLength - 0.07]} material={glass} renderOrder={3}>
+      <circleGeometry args={[WINDOW.radius, 64]} />
+    </mesh>
+  )
+}
+
 /** The module, lit, with whatever goes inside it. Children can reach the model with useCabin(). */
 export function Room({ children }: { children?: ReactNode }) {
   const gltf = useLoader(ModelLoader, CABIN_MODEL_URL)
@@ -187,6 +298,7 @@ export function Room({ children }: { children?: ReactNode }) {
       <Lights />
       <primitive object={cabin} dispose={null} />
       {children}
+      <Reflections />
     </CabinContext>
   )
 }
