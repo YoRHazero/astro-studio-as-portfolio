@@ -19,14 +19,16 @@ import {
 } from 'three'
 import { publications } from '../content'
 import { modeStore } from '../mode'
+import { followSun } from './air'
 import { CabinContext } from './cabin'
+import { Dust } from './Dust'
 import { Earth } from './Earth'
 import { HULL, TELESCOPE, TERMINAL, WINDOW } from './layout'
 import { CABIN_MODEL_URL, ModelLoader } from './models'
 
 // The module itself is the Blender model in public/models/cabin.glb.
 // This file adds what the model leaves to code: the sky outside the window, the lighting,
-// what the metal reflects, and the glass in the window.
+// what the metal reflects, the glass in the window, and the dust in the air (air.ts, Dust.tsx).
 
 const { apothem, centerY, halfLength } = HULL
 
@@ -134,7 +136,9 @@ function Lights() {
     if (ambient.current) ambient.current.intensity = 0.3 * level.current
     if (sun.current) sun.current.intensity = 4.2 * level.current
     strips.current.forEach((light) => light && (light.intensity = 3.2 * level.current))
+    followSun(sun.current)
   })
+  useEffect(() => () => followSun(null), [])
   return (
     <>
       <hemisphereLight ref={ambient} args={['#9fb4d8', '#1a1d24', 0.3]} />
@@ -298,6 +302,7 @@ export function Room({ children }: { children?: ReactNode }) {
       <Lights />
       <primitive object={cabin} dispose={null} />
       {children}
+      <Dust />
       <Reflections />
     </CabinContext>
   )
