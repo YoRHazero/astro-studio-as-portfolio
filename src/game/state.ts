@@ -1,6 +1,7 @@
 import { Vector3 } from 'three'
 import { createStore } from '../store'
 import { EYE_HEIGHT, SPAWN, type MainId } from './layout'
+import { orbit, resetOrbit, sun } from './orbit'
 
 /**
  * explore  — the visitor walks around freely
@@ -34,11 +35,13 @@ export const player = {
 
 export function resetGame() {
   game.set(initial)
+  resetOrbit()
   player.position.set(SPAWN.x, EYE_HEIGHT, SPAWN.z)
   player.velocity.set(0, 0, 0)
   player.yaw = SPAWN.yaw
   player.pitch = SPAWN.pitch
 }
 
-// Handy in the browser console while developing: __game.player.position.set(…)
-if (import.meta.env.DEV) Object.assign(window, { __game: { game, player } })
+// Handy in the browser console while developing: __game.player.position.set(…), and to look at one
+// moment of the day, __game.orbit.paused = true; __game.orbit.seconds = 185
+if (import.meta.env.DEV) Object.assign(window, { __game: { game, player, sun, orbit } })

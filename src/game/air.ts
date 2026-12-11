@@ -1,11 +1,10 @@
 import { Color, DepthTexture, LessEqualCompare, LinearFilter, Matrix4, Vector3, type DirectionalLight, type Texture } from 'three'
-import { HULL, WINDOW } from './layout'
 
-// The cabin has air in it, and the air has dust in it. Where the sun comes in through the window the
-// dust lights up: a slanted shaft of haze (drawn by post.ts) with single motes drifting through it
-// (Dust.tsx). Both ask the same question — does the sun reach this point? — and answer it from the
-// shadow map the sun draws anyway, so the telescope cuts its shadow out of the shaft just as it does
-// out of the light on the deck.
+// The cabin has air in it, and the air has dust in it. Where the sun comes in through the skylights
+// the dust lights up: slanted shafts of haze (drawn by post.ts) with single motes drifting through
+// them (Dust.tsx). Both ask the same question — does the sun reach this point? — and answer it from
+// the shadow map the sun draws anyway, so the hull, the window frames and the telescope cut their
+// shadows out of the shafts just as they do out of the light on the deck.
 
 /** Stands in until the sun has drawn its first shadow map. It reads as shadow everywhere. */
 const dark = new DepthTexture(1, 1)
@@ -16,11 +15,17 @@ dark.minFilter = dark.magFilter = LinearFilter
 export const air = {
   sunShadow: { value: dark as Texture },
   sunMatrix: { value: new Matrix4() },
-  /** Colour times intensity, so the shaft fades with the lamp when the main switch is thrown. */
+  /** Colour times intensity, so the shafts fade with the lamp at sunset and when the main switch is thrown. */
   sunLight: { value: new Color(0, 0, 0) },
   /** The direction the light travels. */
   sunRay: { value: new Vector3(0, -1, 0) },
   airTime: { value: 0 },
+  /**
+   * 0 while the visitor walks about, rising to 1 as the camera closes in on the eyepiece, the screen or
+   * the photo (Player.tsx). The haze and the motes fade out with it: whatever the sun is doing, nothing
+   * hangs in the air between the eye and a picture that is about to become the page.
+   */
+  closeUp: { value: 0 },
 }
 
 const from = new Vector3()
@@ -52,11 +57,7 @@ export const airShader = /* glsl */ `
   uniform vec3 sunLight;
   uniform vec3 sunRay;
   uniform float airTime;
-
-  // The window, which is the only way in for the sun, and the pane that ends the cabin's air.
-  const vec3 PORT = vec3(0.0, ${float(WINDOW.centerY)}, ${float(-HULL.halfLength)});
-  const float PORT_RADIUS = ${float(WINDOW.radius)};
-  const float GLASS = ${float(-HULL.halfLength - 0.07)};
+  uniform float closeUp;
 
   /** 1 where the sun reaches this point, 0 in shadow, in between on a shadow's edge. */
   float sunlit(vec3 world) {
@@ -72,5 +73,10 @@ export const airShader = /* glsl */ `
   float scattered(vec3 gaze) {
     const float g = ${float(FORWARD)};
     return (1.0 - g * g) / pow(1.0 + g * g + 2.0 * g * dot(gaze, sunRay), 1.5);
+  }
+
+  /** 1 while walking about, 0 once the camera has closed in on something that opens a page. */
+  float airShown() {
+    return 1.0 - smoothstep(0.25, 0.9, closeUp);
   }
 `

@@ -3,24 +3,90 @@ import {
   Color,
   Group,
   Mesh,
+  ShaderChunk,
   ShaderMaterial,
-  Vector3,
   type MeshStandardMaterial,
   type Object3D,
 } from 'three'
 import { updateEarthRotation } from './earth-rotation'
+import { EARTH_ANGULAR_RADIUS, EARTH_DIRECTION, sun } from './orbit'
 
 export const EARTH_MODEL_URL = `${import.meta.env.BASE_URL}models/earth.glb`
-export const EARTH_POSITION = [70, -300, -350] as const
 export const EARTH_RADIUS = 270
+/** Where orbit.ts says the Earth is, at the distance that makes a ball this size look that big. */
+export const EARTH_POSITION = EARTH_DIRECTION.clone()
+  .multiplyScalar(EARTH_RADIUS / Math.sin(EARTH_ANGULAR_RADIUS))
+  .toArray()
 
-/** Uses the original cabin sunlight, preserving the window's light/dark boundary. */
+/** How bright the city lights are, against the 1 the model gives them. Above 1 the biggest cities glow. */
+const CITY_LIGHTS = 2.4
+
+/**
+ * The sunlight on the planet. It does not come from the cabin's sun lamp (Room.tsx): its direction
+ * is the one orbit.ts keeps for the Earth, and its strength does not redden or fade at the cabin's
+ * sunset — the planet's own night side does that. Room.tsx sets the strength every frame.
+ */
+export const EARTH_SUNLIGHT = new Color('#ffe6c7').multiplyScalar(4.2)
+export const earthLight = {
+  earthSun: { value: sun.onEarth },
+  earthSunlight: { value: EARTH_SUNLIGHT.clone() },
+  /** 1 normally; falls to 0 with the rest of the lights when the main switch is thrown. */
+  earthNightLights: { value: 1 },
+}
+
+/**
+ * Makes one of the planet's materials take its sunlight from `earthLight` instead of the scene's
+ * lights and reflections, and keeps its glowing parts (the city lights) to the side the sun does not
+ * reach.
+ */
+function lightFromOrbit(material: MeshStandardMaterial) {
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, earthLight)
+    const lights = ShaderChunk.lights_fragment_begin
+      // The only directional light is the cabin's sun. Swap in the planet's own.
+      .replace(
+        'getDirectionalLightInfo( directionalLight, directLight );',
+        'directLight.direction = earthSunSeen; directLight.color = earthSunlight; directLight.visible = true;',
+      )
+      // The cabin's soft fill light is the glow of its own walls. It does not reach the ground; a
+      // trace of moonlight does, so the night side is not a black hole.
+      .replace('irradiance += getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal );', 'irradiance += earthNightLights * MOONLIGHT;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        'void main() {',
+        /* glsl */ `
+        uniform vec3 earthSun;
+        uniform vec3 earthSunlight;
+        uniform float earthNightLights;
+        const vec3 MOONLIGHT = vec3(0.05, 0.075, 0.13);
+        void main() {
+          vec3 earthSunSeen = normalize((viewMatrix * vec4(earthSun, 0.0)).xyz);
+        `,
+      )
+      .replace('#include <lights_fragment_begin>', lights)
+      // What the cabin's metal reflects (Room.tsx) is the inside of the cabin. The planet is not in there.
+      .replace('#include <lights_fragment_maps>', '')
+      .replace(
+        '#include <emissivemap_fragment>',
+        /* glsl */ `
+        #include <emissivemap_fragment>
+        // Lights come on as dusk passes over them.
+        totalEmissiveRadiance *= earthNightLights * smoothstep(0.1, -0.12, dot(normalize(vNormal), earthSunSeen));
+        `,
+      )
+  }
+  // The patched shader is its own program, not to be shared with an unpatched material.
+  material.customProgramCacheKey = () => 'earth-light-from-orbit'
+}
+
+/** The thin line of air along the planet's edge: blue where the sun is on it, orange along the edge of night. */
 function atmosphereMaterial() {
   return new ShaderMaterial({
     name: 'earth_atmosphere_limb',
     uniforms: {
       glowColor: { value: new Color('#5aafff') },
-      sunDirection: { value: new Vector3(-1.6, 6.2, -12.5).normalize() },
+      duskColor: { value: new Color('#ff8242') },
+      sunDirection: earthLight.earthSun,
     },
     vertexShader: `
       varying vec3 vWorldNormal;
@@ -34,6 +100,7 @@ function atmosphereMaterial() {
     `,
     fragmentShader: `
       uniform vec3 glowColor;
+      uniform vec3 duskColor;
       uniform vec3 sunDirection;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPosition;
@@ -42,8 +109,11 @@ function atmosphereMaterial() {
         vec3 eye = normalize(cameraPosition - vWorldPosition);
         float mu = abs(dot(n, eye));
         float rim = pow(1.0 - mu, 3.0) * smoothstep(0.0, 0.13, mu);
-        float lit = mix(0.16, 1.0, smoothstep(-0.35, 0.55, dot(n, sunDirection)));
-        gl_FragColor = vec4(glowColor * (0.75 + lit), rim * lit * 0.72);
+        float sunward = dot(n, sunDirection);
+        float lit = mix(0.16, 1.0, smoothstep(-0.35, 0.55, sunward));
+        // Where the sun is on the horizon its light has come the long way through the air.
+        float dusk = smoothstep(-0.3, 0.02, sunward) * smoothstep(0.42, 0.02, sunward);
+        gl_FragColor = vec4(mix(glowColor, duskColor, dusk * 0.8) * (0.75 + lit), rim * lit * 0.72);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -71,11 +141,13 @@ export function createEarthInstance(source: Object3D) {
     } else {
       const material = (object.material as MeshStandardMaterial).clone()
       if (material.map) material.map.anisotropy = 8
-      // The cabin's reflections (Room.tsx) are of the inside of the cabin. The planet is not in there.
-      material.envMapIntensity = 0
+      lightFromOrbit(material)
       if (object.name === 'earth_clouds') {
         material.depthWrite = false
         object.renderOrder = 1
+      } else if (material.emissiveMap) {
+        material.emissiveMap.anisotropy = 8
+        material.emissiveIntensity = CITY_LIGHTS
       }
       object.material = material
     }

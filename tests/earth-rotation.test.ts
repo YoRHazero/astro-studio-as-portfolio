@@ -34,13 +34,15 @@ test('the actual mesh pole stays on the tilted spin axis throughout a day', () =
   assert.deepEqual(earth.scale.toArray(), [270, 270, 270])
 })
 
-test('the original sun gives a plausible latitude after the globe is reoriented', () => {
-  const sun = new Vector3(-1.6, 6.2, -12.5).normalize()
+test('the reoriented globe keeps the real tilt, 23.44° off the scene\'s up, toward +X', () => {
+  // The sun now moves (src/game/orbit.ts), on a path chosen for the cabin's light, so there is no
+  // one subsolar latitude left to check. What the display pose still promises is the tilt itself.
   const earth = new Group()
   updateEarthRotation(earth, EARTH_ROTATION_EPOCH_MS)
   const north = exportedNorthPole().applyQuaternion(earth.quaternion)
-  const latitude = Math.asin(north.dot(sun)) * 180 / Math.PI
-  assert.ok(latitude > 20 && latitude < 23.44, `subsolar latitude ${latitude}`)
+  const tilt = north.angleTo(new Vector3(0, 1, 0)) * 180 / Math.PI
+  assert.ok(Math.abs(tilt - 23.44) < 1e-4, `tilt ${tilt}`)
+  assert.ok(north.x > 0 && Math.abs(north.z) < 1e-6, `pole leans toward ${north.toArray()}`)
 })
 
 test('24-hour rotation and refresh continuity survive the presentation correction', () => {

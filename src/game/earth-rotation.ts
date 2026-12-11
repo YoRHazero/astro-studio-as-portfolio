@@ -6,9 +6,9 @@ export const EARTH_DAY_MS = 24 * 60 * 60 * 1000
 export const EARTH_ROTATION_EPOCH_MS = Date.UTC(2026, 10, 13)
 
 // Reorient the whole globe, including its baked -50° X tilt. The presentation
-// north pole leans 23.44° toward +X; with the original cabin sun this gives a
-// plausible subsolar latitude (~21°), while keeping the old terminator in place.
-// This is a fixed display pose, not a date-dependent orbital simulation.
+// north pole leans 23.44° toward +X. This is a fixed display pose, not a
+// date-dependent orbital simulation: the sun that lights the globe moves on a
+// path chosen for the cabin (orbit.ts), not on the ecliptic.
 const bakedTilt = (50 * Math.PI) / 180
 const modelNorth = new Vector3(0, Math.cos(bakedTilt), -Math.sin(bakedTilt))
 const displayTilt = (23.44 * Math.PI) / 180

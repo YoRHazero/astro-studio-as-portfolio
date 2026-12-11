@@ -17,12 +17,13 @@ import {
 } from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { air, airShader } from './air'
+import { GLASS_DEPTH, HULL, SKYLIGHTS } from './layout'
 
 // The cabin is drawn into a floating-point picture first, so lamps can be brighter than white.
 // What is brighter than white then spills into its surroundings (bloom), and only at the very end
 // is the picture squeezed into what a screen can show (tone mapping), with a vignette and film grain.
 // On the way, the sunlight caught by the cabin's air is worked out from how far away each pixel is,
-// and laid over the picture as a shaft of haze.
+// and laid over the picture as shafts of haze.
 //
 // The alpha channel of that first picture says how to treat each pixel: 1 is light in the scene,
 // which gets all of the above; 0 is a picture that must reach the screen exactly as it was drawn.
@@ -37,11 +38,16 @@ const BLOOM_STRENGTH = 0.9
 const VIGNETTE = 0.42
 const GRAIN = 0.028
 /** How much of the sunlight passing through it a metre of cabin air sends toward the eye. */
-const HAZE = 0.0065
+const HAZE = 0.016
 /** How uneven the haze is: 0 is perfectly smooth air, 1 has clear gaps in it. */
 const WISPS = 0.4
-/** How many places along each line of sight the haze is measured at. */
-const HAZE_STEPS = 16
+/** How many places along each line of sight the haze is measured at, in each of the three shafts. */
+const HAZE_STEPS = 10
+/** How far in from a shaft's side, measured at the skylight, the haze takes to reach full strength. */
+const HAZE_RIM = 0.12
+
+const float = (n: number) => n.toFixed(4)
+const vec3 = (v: { x: number; y: number; z: number }) => `vec3(${float(v.x)}, ${float(v.y)}, ${float(v.z)})`
 
 const vertexShader = /* glsl */ `
   varying vec2 vUv;
@@ -127,9 +133,10 @@ const viewDepthShader = /* glsl */ `
 `
 
 /**
- * The sunlight the air sends toward the eye, at half size. Each pixel walks its line of sight from
- * where it enters the sunbeam to where it leaves or hits something, and adds up the lit stretches.
- * Alpha keeps the distance the pixel was worked out for, which the output needs to enlarge it.
+ * The sunlight the air sends toward the eye, at half size. The sun comes in through three skylights,
+ * so there are three shafts. Each pixel walks its line of sight through each shaft, from where it
+ * enters to where it leaves or hits something, and adds up the lit stretches. Alpha keeps the
+ * distance the pixel was worked out for, which the output needs to enlarge it.
  */
 const hazeShader = /* glsl */ `
   uniform sampler2D depth;
@@ -138,6 +145,18 @@ const hazeShader = /* glsl */ `
   varying vec2 vUv;
   ${viewDepthShader}
   ${airShader}
+
+  // The skylights: which way is out, which way runs up their slope, the middle of the slope, where
+  // each one is along the hull, and half their size each way.
+  const vec3 SKY_OUT = ${vec3(SKYLIGHTS.out)};
+  const vec3 SKY_UP = ${vec3(SKYLIGHTS.up)};
+  const vec3 SKY_AT = ${vec3(SKYLIGHTS.center(0))};
+  const float SKY_Z[${SKYLIGHTS.z.length}] = float[](${SKYLIGHTS.z.map(float).join(', ')});
+  const vec2 SKY_HALF = vec2(${float(SKYLIGHTS.length / 2)}, ${float(SKYLIGHTS.width / 2)});
+  // The cabin's air: an eight-sided tube that ends at the glass in the walls.
+  const vec3 HULL_AT = vec3(0.0, ${float(HULL.centerY)}, 0.0);
+  const float HULL_REACH = ${float(HULL.apothem + GLASS_DEPTH)};
+  const float HULL_HALF_LENGTH = ${float(HULL.halfLength + GLASS_DEPTH)};
 
   float noise(vec2 p) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
@@ -151,53 +170,75 @@ const hazeShader = /* glsl */ `
     return 1.0 + ${WISPS.toFixed(3)} * wisps;
   }
 
+  /**
+   * Narrows a stretch of the line of sight to where a quantity stays within ±reach of zero. The
+   * quantity is "from" at the eye and grows by "rate" per metre.
+   */
+  void keep(float from, float rate, float reach, inout vec2 stretch) {
+    if (abs(rate) < 1e-6) {
+      if (abs(from) > reach) stretch.y = stretch.x;
+      return;
+    }
+    float a = (-reach - from) / rate, b = (reach - from) / rate;
+    stretch = vec2(max(stretch.x, min(a, b)), min(stretch.y, max(a, b)));
+  }
+
   void main() {
     float z = viewDepth(texture2D(depth, vUv).x);
     gl_FragColor = vec4(0.0, 0.0, 0.0, z);
 
+    // At night there is nothing to add up, nor once the sun has swung round to where it only grazes
+    // the skylights.
+    float inward = -dot(sunRay, SKY_OUT);
+    if (inward < 0.04 || max(sunLight.r, max(sunLight.g, sunLight.b)) <= 0.0) return;
+
     // The line of sight through this pixel, and how far along it the first solid thing is.
     vec4 beyond = unproject * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
     vec3 gaze = mat3(cameraWorld) * (beyond.xyz / -beyond.z);
-    float end = z * length(gaze);
+    vec2 sight = vec2(0.0, z * length(gaze));
     gaze = normalize(gaze);
     vec3 eye = cameraWorld[3].xyz;
 
-    // Slide every point back along the sunlight onto the window's wall. The beam, which leans, then
-    // stands straight behind the window, and the line of sight crosses a plain round tube.
-    vec2 lean = sunRay.xy / sunRay.z;
-    vec2 o = eye.xy - lean * (eye.z - PORT.z) - PORT.xy;
-    vec2 v = gaze.xy - lean * gaze.z;
-    float a = dot(v, v), b = dot(o, v), c = dot(o, o) - PORT_RADIUS * PORT_RADIUS;
-    float start = 0.0;
-    if (a > 1e-8) {
-      float inside = b * b - a * c;
-      if (inside <= 0.0) return;
-      inside = sqrt(inside);
-      start = max(start, (-b - inside) / a);
-      end = min(end, (-b + inside) / a);
-    } else if (c > 0.0) {
-      return;
-    }
     // There is no air beyond the glass.
-    if (abs(gaze.z) > 1e-5) {
-      float glass = (GLASS - eye.z) / gaze.z;
-      if (gaze.z < 0.0) end = min(end, glass);
-      else start = max(start, glass);
-    }
-    if (end <= start) return;
+    vec3 o = eye - HULL_AT;
+    keep(o.x, gaze.x, HULL_REACH, sight);
+    keep(o.y, gaze.y, HULL_REACH, sight);
+    keep(o.z, gaze.z, HULL_HALF_LENGTH, sight);
+    keep(o.x + o.y, gaze.x + gaze.y, HULL_REACH * 1.41421356, sight);
+    keep(o.x - o.y, gaze.x - gaze.y, HULL_REACH * 1.41421356, sight);
+
+    // Slide every point back along the sunlight onto the skylights' slope, and measure where it lands:
+    // "along" the hull and "across" the slope. The shafts, which lean, then stand straight behind
+    // their skylights, and the line of sight crosses three plain boxes. They share their sides across
+    // the slope.
+    vec3 alongAxis = vec3(0.0, 0.0, 1.0) + SKY_OUT * (sunRay.z / inward);
+    vec3 acrossAxis = SKY_UP + SKY_OUT * (dot(sunRay, SKY_UP) / inward);
+    vec2 landing = vec2(dot(eye - SKY_AT, alongAxis), dot(eye - SKY_AT, acrossAxis));
+    vec2 drift = vec2(dot(gaze, alongAxis), dot(gaze, acrossAxis));
+    keep(landing.y, drift.y, SKY_HALF.y, sight);
+    if (sight.y <= sight.x) return;
 
     // Each pixel starts its steps at a different place, which turns bands into fine grain.
-    float stride = (end - start) / ${HAZE_STEPS.toFixed(1)};
-    float along = start + stride * noise(gl_FragCoord.xy + fract(airTime * 7.0) * 61.0);
+    float offset = noise(gl_FragCoord.xy + fract(airTime * 7.0) * 61.0);
     float lit = 0.0;
-    for (int i = 0; i < ${HAZE_STEPS}; i++) {
-      vec3 p = eye + gaze * along;
-      // The beam thins out toward its rim, as if the dust there had caught less of the light.
-      float rim = length(p.xy - lean * (p.z - PORT.z) - PORT.xy) / PORT_RADIUS;
-      lit += sunlit(p) * dustiness(p) * smoothstep(1.0, 0.72, rim);
-      along += stride;
+    for (int k = 0; k < ${SKYLIGHTS.z.length}; k++) {
+      vec2 shaft = sight;
+      keep(landing.x - SKY_Z[k], drift.x, SKY_HALF.x, shaft);
+      if (shaft.y <= shaft.x) continue;
+      float stride = (shaft.y - shaft.x) / ${HAZE_STEPS.toFixed(1)};
+      float along = shaft.x + stride * offset;
+      float sum = 0.0;
+      for (int i = 0; i < ${HAZE_STEPS}; i++) {
+        vec3 p = eye + gaze * along;
+        // A shaft thins out toward its sides, as if the dust there had caught less of the light.
+        vec2 inside = SKY_HALF - abs(landing + drift * along - vec2(SKY_Z[k], 0.0));
+        vec2 rim = smoothstep(0.0, ${float(HAZE_RIM)}, inside);
+        sum += sunlit(p) * dustiness(p) * rim.x * rim.y;
+        along += stride;
+      }
+      lit += sum * stride;
     }
-    gl_FragColor.rgb = sunLight * (lit * stride * ${HAZE.toFixed(4)} * scattered(gaze));
+    gl_FragColor.rgb = sunLight * (lit * ${HAZE.toFixed(4)} * scattered(gaze) * airShown());
   }
 `
 

@@ -5,15 +5,15 @@ import { air, airShader } from './air'
 import { HULL } from './layout'
 
 // Motes of dust hanging in the cabin's air. In shadow they are next to invisible; where they drift
-// into the sunbeam they light up, and glint as they tumble. The haze of the beam itself is post.ts.
+// into a shaft of sunlight they light up, and glint as they tumble. The haze of the shafts is post.ts.
 
-/** A station's air is filtered, so there are few: of these, about ten are in the sunbeam at a time. */
+/** A station's air is filtered, so there are few, and only a handful are in a shaft of sunlight at a time. */
 const COUNT = 60
 /** How bright a mote is in full sun, before the glints. Above 1 it glows (see post.ts). */
 const BRIGHTNESS = 0.24
 /** The camera sees this layer and the reflection probe in Room.tsx does not: a mote caught in the
  * picture of the cabin would hang frozen in every reflection. */
-const UNREFLECTED = 1
+export const UNREFLECTED = 1
 
 function seeded(seed: number) {
   let s = seed
@@ -81,7 +81,7 @@ function dustMaterial() {
         float glint = 0.3 + 2.2 * pow(0.5 + 0.5 * sin(airTime * (0.6 + 2.4 * dice.x) + dice.z * 50.0), 12.0);
         vec3 gaze = (world - cameraPosition) / distance;
         // Out of the sun, only what the lit deck throws back up reaches it.
-        vLight = sunLight * (sunlit(world) * scattered(gaze) * glint * ${BRIGHTNESS.toFixed(3)} + 0.004) * spread;
+        vLight = sunLight * (sunlit(world) * scattered(gaze) * glint * ${BRIGHTNESS.toFixed(3)} + 0.004) * spread * airShown();
       }
     `,
     fragmentShader: /* glsl */ `

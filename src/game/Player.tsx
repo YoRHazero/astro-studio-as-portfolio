@@ -5,6 +5,7 @@ import { SECTIONS } from '../content'
 import { handoff, type ScreenRect } from '../handoff'
 import { switchMode } from '../mode'
 import { navigate, useRoute } from '../router'
+import { air } from './air'
 import { floaters, pokeFloater } from './floaters'
 import {
   BASE_FOV,
@@ -298,6 +299,7 @@ export function Player() {
       camera.quaternion.slerpQuaternions(f.fromRotation, f.toRotation, t)
       camera.fov = f.fromFov + (f.toFov - f.fromFov) * t
       camera.updateProjectionMatrix()
+      air.closeUp.value = phase === 'leaving' ? 1 - t : t
       if (f.elapsed >= f.seconds) {
         r.flight = null
         f.onArrive()
@@ -306,6 +308,7 @@ export function Player() {
     }
 
     if (phase === 'page' && focus && focus !== 'switch') {
+      air.closeUp.value = 1
       const pose = POSES[focus]
       camera.position.copy(pose.position)
       camera.lookAt(pose.target)
@@ -316,6 +319,7 @@ export function Player() {
       return
     }
     if (phase !== 'explore') return
+    air.closeUp.value = 0
 
     // Glide: velocity eases toward what the keys ask for, so starts and stops are soft.
     const forward = Number(r.keys.has('KeyW') || r.keys.has('ArrowUp')) - Number(r.keys.has('KeyS') || r.keys.has('ArrowDown'))

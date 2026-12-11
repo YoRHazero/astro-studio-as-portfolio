@@ -7,8 +7,9 @@ import { EARTH_MODEL_URL } from './earth-model'
 
 export const CABIN_MODEL_URL = `${import.meta.env.BASE_URL}models/cabin.glb`
 export const PROPS_MODEL_URL = `${import.meta.env.BASE_URL}models/props.glb`
+export const EXTERIOR_MODEL_URL = `${import.meta.env.BASE_URL}models/exterior.glb`
 
-const MODELS = [CABIN_MODEL_URL, EARTH_MODEL_URL, PROPS_MODEL_URL]
+const MODELS = [CABIN_MODEL_URL, EARTH_MODEL_URL, PROPS_MODEL_URL, EXTERIOR_MODEL_URL]
 
 /** A GLTFLoader that reports its bytes. Use it everywhere, so all lookups share one cache. */
 export class ModelLoader extends GLTFLoader {

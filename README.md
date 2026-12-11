@@ -378,4 +378,6 @@ node --experimental-strip-types --test tests/earth-rotation.test.ts
 
 Earth surface and cloud imagery comes from NASA / Goddard Space Flight Center's Blue Marble (2002): [land surface, ocean color, and sea ice](https://visibleearth.nasa.gov/view.php?id=57730), and [clouds](https://visibleearth.nasa.gov/view.php?id=57747). Credits: Reto Stockli for land surface, shallow water, and clouds; Robert Simmon for ocean color and compositing.
 
-The cabin and floating-prop models were created for this project. The About page's station and train illustrations were created with an image-generation tool.
+Nighttime city lights use NASA Earth Observatory’s 2016 Black Marble global grayscale map from Suomi NPP VIIRS. Joshua Stevens processed the imagery using data from Miguel Román (NASA GSFC). [NASA Earth at Night flat maps](https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/)
+
+The cabin, solar-array and floating-prop models were created for this project. The About page's station and train illustrations were created with an image-generation tool.

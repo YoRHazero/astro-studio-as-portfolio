@@ -3,10 +3,13 @@ import type { SectionId } from '../content'
 
 // The observation module, in metres: an eight-sided tube lying along Z.
 // The big round window is at the -Z end, the hatch at the +Z end, the deck at y = 0.
-// The Blender model must match these numbers.
+// The Blender model must match these numbers (dev_docs/modeling-spec.md).
 
-/** The hull's cross-section: a regular octagon, described by the distance from its centre to each flat side. */
-export const HULL = { apothem: 2.1, centerY: 1.45, halfLength: 4.5 }
+/**
+ * The hull's cross-section: a regular octagon, described by the distance from its centre to each flat
+ * side. That is the inner face of the wall; `skin` is how much farther out its outer face is.
+ */
+export const HULL = { apothem: 2.1, centerY: 1.45, halfLength: 4.5, skin: 0.14 }
 
 /** The box the visitor and the floating props stay inside. */
 export const ROOM = { halfX: 1.5, halfZ: HULL.halfLength, height: 3 }
@@ -17,8 +20,52 @@ export const SPAWN = { x: 0, z: 3.2, yaw: 0, pitch: -0.04 }
 /** Things the visitor can open: the three page entrances and the switch to the plain site. */
 export type MainId = SectionId | 'switch'
 
+/** The observation window in the -Z end wall: for the telescope and deep sky. No sunlight comes in here. */
 export const WINDOW = { centerY: 1.7, radius: 1.45 }
 export const HATCH = { centerY: 1.15, radius: 0.75 }
+
+/**
+ * The three skylights, where the sun comes in: rounded rectangles in the upper -X slope of the hull,
+ * one in each bay between ribs. `out` points out of the cabin and `up` runs up the slope.
+ */
+export const SKYLIGHTS = {
+  out: new Vector3(-Math.SQRT1_2, Math.SQRT1_2, 0),
+  up: new Vector3(Math.SQRT1_2, Math.SQRT1_2, 0),
+  /** Where each one's middle is along the hull. Across it they are centred on the slope. */
+  z: [-2.85, -1.35, 0.15],
+  /** Along the hull, and up the slope. */
+  length: 1.05,
+  width: 1.1,
+  center(z: number) {
+    return new Vector3(0, HULL.centerY, z).addScaledVector(this.out, HULL.apothem)
+  },
+}
+
+/** The round port in the +X wall, for looking down at the Earth. */
+export const EARTH_PORT = { center: new Vector3(HULL.apothem, 1.55, 1.65), radius: 0.45 }
+
+/**
+ * The wing of the solar array outside the Earth port. It is there to be looked at, not to make
+ * power, so it does not follow the sun: it is set once, where it looks best from inside.
+ *
+ * Its mast stands straight out of the +X wall, bolted to the outside high up and nearly two metres
+ * toward the observation window from the port. The panel goes on from the mast's end, `length` by
+ * `width`, tipped so that its cells face up and back toward the hatch: toward the sun all day, and
+ * toward a visitor at the port, who sees it cross the sky above the Earth.
+ */
+const ARRAY_TIP = (30 * Math.PI) / 180
+export const SOLAR_ARRAY = {
+  root: new Vector3(HULL.apothem + HULL.skin, 2.3, -0.2),
+  mast: new Vector3(1, 0, 0),
+  /** The way the cells face. Square to the mast. */
+  facing: new Vector3(0, Math.cos(ARRAY_TIP), Math.sin(ARRAY_TIP)),
+  mastLength: 1.2,
+  length: 12,
+  width: 4,
+}
+
+/** Every window's pane sits this far outside the wall's inner face: halfway through the shell. */
+export const GLASS_DEPTH = 0.07
 
 // --- Telescope (Publications): on a pier in front of the window, pointing up and out.
 export const TELESCOPE = {
